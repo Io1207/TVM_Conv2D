@@ -1,0 +1,7 @@
+results/__pycache__
+conv2d/__pycache__
+tests/__pycache__
+gpu-opt.zip
+pyproject.toml
+.pytest_cache
+gpu-opt/
