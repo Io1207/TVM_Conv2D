@@ -15,25 +15,6 @@ reaches **69% of peak**, 99× over naive and 3.2× over im2col + OpenBLAS, and m
 MetaSchedule. Fusion is worth **1.35×** on a 1×1 layer, where the unfused epilogue is
 bandwidth-bound.
 
-## Layout
-
-```
-conv2d/
-  kernel.py      ConvShape, make_conv2d(), make_conv2d_bias_relu(): unscheduled TensorIR kernels
-  reference.py   NumPy reference (float64 accumulation)
-  harness.py     target selection, build, verify, benchmark (TVM time_evaluator)
-  schedules.py   hand-written CPU schedules: cumulative steps, ablation, fusion variants
-  peak.py        hardware-peak, arithmetic-intensity and memory-traffic models
-  report.py      shared result tables
-  gpu_schedules.py  hand-written CUDA schedules (thread binding, 2-level tiling, shared memory)
-run.py           CPU study: steps, baselines vs peak, --ablation, --fusion (tables -> results/)
-gpu.py           verify + benchmark the CUDA schedules against cuDNN (needs an NVIDIA GPU)
-colab_gpu.ipynb  runs the whole GPU study on Google Colab
-tune.py          MetaSchedule auto-tuning (CPU or --device cuda); saves the best trace to results/
-results/         best MetaSchedule trace per shape (readable, replayable)
-tests/           correctness across strides, padding, non-square filters, 1x1, batch > 1
-```
-
 ## Setup
 
 ```bash
@@ -132,16 +113,6 @@ The gain follows the traffic model:
 
 ## GPU (CUDA)
 
-Open `colab_gpu.ipynb` in Colab with a T4 runtime and choose *Run all*. You can also run it
-locally on any NVIDIA GPU:
-
-```bash
-pip install -r requirements-gpu.txt   # adds NVRTC; no CUDA toolkit needed
-python gpu.py --all                   # steps + tile sweep + ablation + fusion, vs cuDNN
-python gpu.py --all --N 8 --K 256 --R 1 --S 1 --pad 0
-python tune.py --device cuda --trials 512
-```
-
 | Step | What changes |
 |---|---|
 | 1. one thread per output | Fuse `n,k,p,q` across blocks × threads. No data reuse at all. |
@@ -159,24 +130,3 @@ The GPU code is tested without a GPU in two ways:
   against NumPy.
 - The CUDA kernels are compiled for `sm_75` with NVRTC, and a test checks that the fused
   kernel really is a single launch.
-
-## Notes on TVM 0.27
-
-The API has changed a lot, and most online tutorials are out of date:
-
-- TensorIR is now `tvm.script.tirx` and `@T.prim_func(s_tir=True)`. Blocks are `T.sblock(...)`.
-- Scheduling lives in `tvm.s_tir.Schedule`, and auto-tuning in `tvm.s_tir.meta_schedule`.
-- Targets are dicts: `{"kind": "llvm", "mcpu": ...}`. The old string form
-  `"llvm -mcpu=..."` is rejected.
-- `mcpu="native"` silently falls back to `generic`, which means no AVX at all.
-  `harness.make_target()` resolves the host CPU name through LLVM instead.
-- **`apache-tvm-ffi` 0.1.15 and newer segfault when TVM 0.27 serializes a PrimFunc**
-  (`tvm.ir.save_json`). MetaSchedule does this as soon as it creates a `TuneContext`.
-  pip installs the newest FFI by default, so `requirements.txt` pins `0.1.14.post1`.
-- Declare intermediate buffers with `T.sblock_alloc_buffer`, not `T.alloc_buffer`.
-  Only block-level allocations can be moved or re-scoped by `compute_at`, `set_scope` and
-  `cache_read`. With `T.alloc_buffer`, `cache_read` on the buffer fails at lowering with
-  "duplicate definitions".
-- Schedule primitive order matters: `vectorize`, `unroll` and `parallel` must be applied
-  before `decompose_reduction`. Afterwards, the update block is no longer a reduction block,
-  and TVM rejects them.
